@@ -131,6 +131,25 @@ export async function claimAdmin(user: AppUser): Promise<boolean> {
   }
 }
 
+/** UID du fondateur enregistré dans settings/bootstrap (null si absent ou illisible). */
+export async function getBootstrapAdminUid(): Promise<string | null> {
+  try {
+    const snap = await getDoc(doc(db, SETTINGS, "bootstrap"));
+    return snap.exists() ? ((snap.data().adminUid as string | undefined) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Auto-réparation : rétablit le rôle admin du fondateur si son document utilisateur a été
+ * recréé sans le rôle (règle dédiée : isSelf + bootstrap.adminUid == moi, champ role → admin).
+ */
+export async function restoreFounderAdmin(uid: string, actor: AppUser): Promise<void> {
+  await updateDoc(doc(db, USERS, uid), { role: "admin" });
+  await audit(actor, "user.adminRestore", "user", uid, "Statut admin restauré depuis le bootstrap");
+}
+
 // ================= Annonces (bandeau du site, gérées depuis le panel admin) =================
 
 /** Abonnement live à toutes les annonces (actives et passées) — lecture réservée aux connectés. */

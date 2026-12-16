@@ -53,7 +53,14 @@ service cloud.firestore {
         && request.resource.data.status in ['active', 'pending']
         && request.resource.data.role == 'member';
       // Self can only update profile/read-state fields, claim admin if first user, or admin.
-      allow update: if isAdmin()
+      // Le rôle ne peut JAMAIS être réécrit vers « member » : l'admin ne fait que promouvoir
+      // (member → admin, liste blanche de champs) et ne peut pas retirer un rôle admin existant ;
+      // le fondateur peut se rétablir via le bootstrap (auto-réparation). Le statut admin est
+      // donc impossible à perdre par une écriture client, même buggy.
+      allow update: if (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['name', 'readState', 'lastActiveAt', 'status', 'role'])
+          && !(resource.data.role == 'admin' && request.resource.data.role != 'admin'))
         || (isSelf(uid)
             && request.resource.data.diff(resource.data).affectedKeys()
                 .hasOnly(['name', 'readState', 'lastActiveAt']))

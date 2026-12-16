@@ -2,9 +2,17 @@
 
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, signOut as fbSignOut, type User } from "firebase/auth";
-import { doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
+import { doc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
-import { claimAdmin, ensureSettings, subscribeMyMemberships, track, updateLastActive } from "@/lib/store";
+import {
+  claimAdmin,
+  ensureSettings,
+  getBootstrapAdminUid,
+  restoreFounderAdmin,
+  subscribeMyMemberships,
+  track,
+  updateLastActive,
+} from "@/lib/store";
 import { DEFAULT_SETTINGS, READ_KEY_GLOBAL } from "@/lib/constants";
 import type { AppUser, Membership, PublicSettings } from "@/lib/types";
 
@@ -41,8 +49,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
+  const [bootstrapAdminUid, setBootstrapAdminUid] = useState<string | null>(null);
   const lastSession = useRef(0);
   const lastActive = useRef(0);
+  const healAttempted = useRef(false);
 
   const DB_RULES_HINT =
     "La base de données refuse l'accès. Les règles Firestore (firestore.rules) doivent être déployées une fois depuis la console Firebase — voir README, étape 2.";
@@ -66,19 +76,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let unsubProfile: (() => void) | undefined;
     (async () => {
       try {
-        const snap = await getDoc(ref);
-        if (!snap.exists()) {
-          await setDoc(ref, {
-            uid: fbUser.uid,
-            email: fbUser.email ?? "",
-            name: fbUser.displayName || (fbUser.email ?? "").split("@")[0] || "Utilisateur",
-            role: "member",
-            status: "active",
-            createdAt: Date.now(),
-            lastActiveAt: Date.now(),
-            readState: {},
-          });
-        }
+        // Filet de sécurité : ne crée le profil QUE s'il manque réellement côté serveur.
+        // La transaction fait une lecture serveur fiable — une simple lecture (getDoc)
+        // pouvait conclure à tort « doc manquant » et réécrivait le document en entier,
+        // ce qui réinitialisait le rôle admin du fondateur (seule l'écriture d'un admin
+        // passait les règles d'update — d'où la perte « parfois » et uniquement sur ce compte).
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) {
+            tx.set(ref, {
+              uid: fbUser.uid,
+              email: fbUser.email ?? "",
+              name: fbUser.displayName || (fbUser.email ?? "").split("@")[0] || "Utilisateur",
+              role: "member",
+              status: "active",
+              createdAt: Date.now(),
+              lastActiveAt: Date.now(),
+              readState: {},
+            });
+          }
+        });
       } catch {
         setDbError(DB_RULES_HINT);
         setLoading(false);
@@ -110,6 +127,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })();
     return () => unsubProfile?.();
   }, [fbUser]);
+
+  // UID du fondateur (settings/bootstrap) — sert de filet au statut admin.
+  useEffect(() => {
+    healAttempted.current = false;
+    setBootstrapAdminUid(null);
+    if (!fbUser) return;
+    let alive = true;
+    getBootstrapAdminUid().then((adminUid) => {
+      if (alive) setBootstrapAdminUid(adminUid);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [fbUser]);
+
+  // Auto-réparation : si le doc utilisateur du fondateur a été recréé sans le rôle,
+  // rétablit role = "admin" (la règle dédiée l'autorise : isSelf + bootstrap.adminUid == moi).
+  useEffect(() => {
+    if (!fbUser || !profile || healAttempted.current) return;
+    if (bootstrapAdminUid !== fbUser.uid) return;
+    if (profile.role === "admin") {
+      healAttempted.current = true;
+      return;
+    }
+    if (profile.status !== "active") return;
+    healAttempted.current = true;
+    restoreFounderAdmin(fbUser.uid, profile).catch(() => {});
+  }, [fbUser, profile, bootstrapAdminUid]);
 
   // Memberships (only once the profile exists)
   const hasProfile = profile != null;
@@ -151,7 +196,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       blockedMessage,
       dbError,
-      isAdmin: profile?.role === "admin",
+      // Filet : le fondateur reste admin même si le rôle du doc utilisateur diverge
+      // (l'effet d'auto-réparation le réécrit dès que possible).
+      isAdmin: profile?.role === "admin" || (!!profile && bootstrapAdminUid === profile.uid),
       isActive: profile?.status === "active",
       isSuspended: profile?.status === "suspended",
       isMemberOf: (groupId: string) => memberships.find((m) => m.groupId === groupId),
@@ -178,7 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await track(uid, "signup");
       },
     }),
-    [fbUser, profile, settings, memberships, loading, blockedMessage, dbError]
+    [fbUser, profile, settings, memberships, loading, blockedMessage, dbError, bootstrapAdminUid]
   );
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;

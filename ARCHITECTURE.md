@@ -15,6 +15,11 @@ Décisions d'architecture, modèle de données et mécanismes de sécurité. Com
   `bootstrap.adminUid = moi` + `users/{moi}.role = admin`) devient administrateur. La règle d'update n'accepte le
   passage à `admin` que si `getAfter(settings/bootstrap).adminUid == moi()` — une seule requête gagne, pas de course.
   Le script de seed fait la même opération pour `SEED_ADMIN_EMAIL`.
+- **Statut admin invariable + auto-réparation** : le rôle ne peut jamais être réécrit vers `member` (aucune règle ne
+  l'autorise, même à un admin). Si le doc utilisateur du fondateur est recréé sans le rôle (suppression RGPD, reset),
+  le client le détecte via `settings/bootstrap.adminUid` et le rétablit automatiquement (`user.adminRestore` audit) ;
+  le filet de sécurité de création de profil passe par une **transaction** (lecture serveur fiable) pour ne jamais
+  écraser un doc existant.
 - **Bannissement sans Admin SDK** : Firebase Auth ne peut pas désactiver un compte côté serveur. `banned` déclenche une
   déconnexion immédiate côté client + un refus total des règles (lecture/écriture), ce qui rend le compte inutilisable.
 - **Chat temps réel** : listeners Firestore `onSnapshot` (temps quasi réel, plus léger qu'un re-polling de 20 docs toutes
@@ -75,7 +80,8 @@ Principe : **authentifié ≠ autorisé**. Points clés :
   **pas d'update/delete**.
 - `auditLog` : lecture admin, création signée (`actorId == auth.uid`), **append-only**.
 - Users : un utilisateur ne peut modifier que `name`, `readState`, `lastActiveAt` (liste blanche de champs) — le statut
-  et le rôle sont réservés à l'admin (bootstrap mis à part, cf. §1).
+  est réservé à l'admin ; le rôle ne peut que passer à `admin` (par un admin ou par le fondateur via le bootstrap,
+  cf. §1) et **jamais** revenir à `member` : une fois attribué, le statut admin est invariant côté règles.
 - **Rate limiting** : les règles Firestore ne peuvent pas limiter le débit. Couverture MVP :
   - `/api/ai/generate` : 10/h/utilisateur, `/api/ai/test` : 5/15 min, `/api/ai/credentials` : 10/15 min (limiteur en
     mémoire côté serveur) ;
