@@ -30,6 +30,7 @@ Décisions d'architecture, modèle de données et mécanismes de sécurité. Com
 | `users` | uid | email, name, role (`admin`\|`member`), status (`active`\|`pending`\|`suspended`\|`banned`), createdAt, lastActiveAt, readState (map groupId/global → timestamp) |
 | `settings/public` | fixe | siteName, allowlistDomains, approvalMode, selfServiceCategories, selfServiceGroups, aiEnabled, globalChatEnabled |
 | `settings/bootstrap` | fixe | adminUid, claimedAt |
+| `announcements` | auto | title, body, level (`info`\|`moyen`\|`critique`), active, createdBy, createdByName, createdAt, updatedAt, expiresAt? — **bandeau d'annonce du site** (3 niveaux : bleu / orange / rouge) |
 | `categories` | auto | name, slug (unique), description, ownerId, ownerName, position, isLocked, isArchived, groupCount, lastActivityAt |
 | `groups` | auto | categoryId, categoryName (dénorm.), name, slug (unique **par catégorie**), description, ownerId, ownerName, position, isLocked, isArchived, memberCount (indicatif), lastActivityAt |
 | `memberships` | `{uid}_{groupId}` | userId, groupId, categoryId, role (`member`\|`owner`), joinedAt — **unicité (user, group) par construction de l'ID** |
@@ -63,6 +64,11 @@ Principe : **authentifié ≠ autorisé**. Points clés :
   **édition par l'auteur** uniquement sur ses champs de contenu ; **modération** (épingler, masquer, restaurer)
   réservée au propriétaire du groupe et à l'admin (liste blanche de champs via `diff().affectedKeys().hasOnly(...)`).
 - Chat global : création conditionnée à `globalChatEnabled` ; modération par l'admin seulement.
+- `announcements` : lecture pour tous les connectés (bandeau), **écriture admin uniquement** avec validation du titre,
+  du corps et du niveau (`info`/`moyen`/`critique`). Les niveaux info/moyen sont masquables par l'étudiant (localStorage,
+  clé `id+updatedAt` re-affichée après modification) ; le niveau critique est **non masquable** et reste visible jusqu'à
+  désactivation ou expiration (`expiresAt`, fin de journée). Max 3 annonces affichées simultanément, les plus critiques
+  d'abord. Toute écriture passe par le journal d'audit (`announcement.*`).
 - `revisionSheets` et `apiCredentials` : accès **strictement personnel** — l'admin ne peut pas lire les fiches ni les
   clés des étudiants (exigence §3.6).
 - `usageEvents` : lecture admin (source des statistiques), écriture limitée à ses propres événements,

@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/auth";
 import { subscribeMessages } from "@/lib/store";
 import { READ_KEY_GLOBAL } from "@/lib/constants";
 import { Avatar, Button, Card, Icon, Spinner } from "@/components/ui";
+import AnnouncementBanner from "@/components/announcement-banner";
 import { cn } from "@/lib/utils";
 import type { ChatMessage } from "@/lib/types";
 
@@ -199,7 +200,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </header>
 
       {/* Content */}
-      <main className="px-4 py-5 md:pl-64 md:pr-6">{children}</main>
+      <main className="px-4 py-5 md:pl-64 md:pr-6">
+        <AnnouncementBanner />
+        {children}
+      </main>
 
       {/* Mobile bottom nav */}
       <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface/95 backdrop-blur md:hidden" aria-label="Navigation principale">

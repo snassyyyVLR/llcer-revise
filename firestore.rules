@@ -82,6 +82,37 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // ---------- Announcements (site banner, managed from the admin panel) ----------
+    match /announcements/{aid} {
+      function annTitle() {
+        return request.resource.data.title;
+      }
+      function annLevel() {
+        return request.resource.data.level;
+      }
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        && annTitle() is string
+        && annTitle().size() > 0
+        && annTitle().size() <= 120
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 1500
+        && annLevel() in ['info', 'moyen', 'critique']
+        && request.resource.data.active == true
+        && request.resource.data.createdBy == me()
+        && (request.resource.data.expiresAt == null || request.resource.data.expiresAt is number);
+      allow update: if isAdmin()
+        && annTitle() is string
+        && annTitle().size() > 0
+        && annTitle().size() <= 120
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 1500
+        && annLevel() in ['info', 'moyen', 'critique']
+        && request.resource.data.active is bool
+        && (request.resource.data.expiresAt == null || request.resource.data.expiresAt is number);
+      allow delete: if isAdmin();
+    }
+
     // ---------- Categories ----------
     match /categories/{cid} {
       allow read: if signedIn();

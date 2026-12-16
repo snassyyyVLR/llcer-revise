@@ -34,6 +34,8 @@ import {
 } from "./constants";
 import { formatFileSize, uniqueSlug, slugify } from "./utils";
 import type {
+  Announcement,
+  AnnouncementLevel,
   AppUser,
   AttachmentMeta,
   AuditEntry,
@@ -50,6 +52,7 @@ import type {
 
 const USERS = "users";
 const SETTINGS = "settings";
+const ANNOUNCEMENTS = "announcements";
 const CATEGORIES = "categories";
 const GROUPS = "groups";
 const MEMBERSHIPS = "memberships";
@@ -126,6 +129,54 @@ export async function claimAdmin(user: AppUser): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// ================= Annonces (bandeau du site, gérées depuis le panel admin) =================
+
+/** Abonnement live à toutes les annonces (actives et passées) — lecture réservée aux connectés. */
+export function subscribeAnnouncements(cb: (anns: Announcement[]) => void, onError?: (e: unknown) => void): () => void {
+  return onSnapshot(
+    query(collection(db, ANNOUNCEMENTS), orderBy("createdAt", "desc"), limit(100)),
+    (qs) => cb(snapList<Announcement>(qs)),
+    onError
+  );
+}
+
+export async function createAnnouncement(
+  actor: AppUser,
+  data: { title: string; body: string; level: AnnouncementLevel; expiresAt: number | null }
+): Promise<void> {
+  const ref = await addDoc(collection(db, ANNOUNCEMENTS), {
+    title: data.title,
+    body: data.body,
+    level: data.level,
+    active: true,
+    createdBy: actor.uid,
+    createdByName: actor.name,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    expiresAt: data.expiresAt,
+  });
+  await audit(actor, "announcement.create", "announcement", ref.id, data.title);
+}
+
+export async function updateAnnouncement(
+  actor: AppUser,
+  ann: Announcement,
+  patch: { title?: string; body?: string; level?: AnnouncementLevel; expiresAt?: number | null }
+): Promise<void> {
+  await updateDoc(doc(db, ANNOUNCEMENTS, ann.id), { ...patch, updatedAt: Date.now() });
+  await audit(actor, "announcement.update", "announcement", ann.id, ann.title);
+}
+
+export async function setAnnouncementActive(actor: AppUser, ann: Announcement, active: boolean): Promise<void> {
+  await updateDoc(doc(db, ANNOUNCEMENTS, ann.id), { active, updatedAt: Date.now() });
+  await audit(actor, active ? "announcement.activate" : "announcement.deactivate", "announcement", ann.id, ann.title);
+}
+
+export async function deleteAnnouncement(actor: AppUser, ann: Announcement): Promise<void> {
+  await deleteDoc(doc(db, ANNOUNCEMENTS, ann.id));
+  await audit(actor, "announcement.delete", "announcement", ann.id, ann.title);
 }
 
 // ================= Users =================

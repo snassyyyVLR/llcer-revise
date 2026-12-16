@@ -136,6 +136,23 @@ export interface ApiCredentialMeta {
   updatedAt: number;
 }
 
+export type AnnouncementLevel = "info" | "moyen" | "critique";
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  /** Bleu = info, orange = important, rouge = très important (non masquable). */
+  level: AnnouncementLevel;
+  active: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Timestamp d'expiration (fin de journée) — null = affichée jusqu'à désactivation. */
+  expiresAt: number | null;
+}
+
 export interface AuditEntry {
   id: string;
   actorId: string;

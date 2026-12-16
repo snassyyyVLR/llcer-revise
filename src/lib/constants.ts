@@ -1,4 +1,4 @@
-import type { PublicSettings } from "./types";
+import type { AnnouncementLevel, PublicSettings } from "./types";
 
 export const APP_NAME_DEFAULT = "LLCER Revise";
 
@@ -90,6 +90,37 @@ export const SHEET_TEMPLATES: SheetTemplate[] = [
 
 export const PIN_LIMIT = 3;
 export const READ_KEY_GLOBAL = "global";
+
+// ---------- Annonces (bandeau du site, géré depuis le panel admin) ----------
+
+export const ANNOUNCEMENT_TITLE_MAX = 120;
+export const ANNOUNCEMENT_BODY_MAX = 1500;
+export const ANNOUNCEMENT_MAX_VISIBLE = 3;
+
+export interface AnnouncementLevelMeta {
+  id: AnnouncementLevel;
+  label: string;
+  desc: string;
+}
+
+export const ANNOUNCEMENT_LEVELS: AnnouncementLevelMeta[] = [
+  { id: "info", label: "Info", desc: "Bleu — information générale, rappel, nouveauté" },
+  { id: "moyen", label: "Important", desc: "Orange — changement, échéance, consigne" },
+  { id: "critique", label: "Très important", desc: "Rouge — urgence, examen ; ne peut pas être masquée par les étudiants" },
+];
+
+/** Convertit une date « yyyy-mm-dd » en timestamp de fin de journée, ou null si vide/invalide. */
+export function announcementExpiryFrom(dateStr: string): number | null {
+  if (!dateStr) return null;
+  const t = new Date(`${dateStr}T23:59:59`).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+/** Ramène un timestamp d'expiration au format « yyyy-mm-dd » du jour local correspondant. */
+export function announcementExpiryToDate(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 // ---------- Pièces jointes des leçons (stockées en blocs dans Firestore) ----------
 
