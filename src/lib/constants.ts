@@ -104,9 +104,9 @@ export interface AnnouncementLevelMeta {
 }
 
 export const ANNOUNCEMENT_LEVELS: AnnouncementLevelMeta[] = [
-  { id: "info", label: "Info", desc: "Bleu — information générale, rappel, nouveauté" },
-  { id: "moyen", label: "Important", desc: "Orange — changement, échéance, consigne" },
-  { id: "critique", label: "Très important", desc: "Rouge — urgence, examen ; ne peut pas être masquée par les étudiants" },
+  { id: "info", label: "Info", desc: "Information générale, rappel, nouveauté" },
+  { id: "moyen", label: "Important", desc: "Changement, échéance, consigne" },
+  { id: "critique", label: "Très important", desc: "Urgence, examen — non masquable" },
 ];
 
 /** Convertit une date « yyyy-mm-dd » en timestamp de fin de journée, ou null si vide/invalide. */

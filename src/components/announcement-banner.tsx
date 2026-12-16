@@ -57,10 +57,6 @@ function readDismissed(): Record<string, boolean> {
 export function AnnouncementItem({ ann, onDismiss }: { ann: Announcement; onDismiss?: (a: Announcement) => void }) {
   const s = ANNOUNCEMENT_LEVEL_STYLES[ann.level];
   const dismissible = ann.level !== "critique";
-  const meta =
-    `Publié par ${ann.createdByName} · le ${new Date(ann.createdAt).toLocaleDateString("fr-FR")}` +
-    (ann.expiresAt != null ? ` · affiché jusqu'au ${new Date(ann.expiresAt).toLocaleDateString("fr-FR")}` : "") +
-    (dismissible ? "" : " · non masquable");
   return (
     <div className={cn("flex items-start gap-3 rounded-xl border px-4 py-3", s.wrap)} role="status">
       <Icon name={s.icon} size={20} className={cn("mt-0.5", s.iconClass)} />
@@ -72,7 +68,6 @@ export function AnnouncementItem({ ann, onDismiss }: { ann: Announcement; onDism
           <p className="text-sm font-semibold">{ann.title}</p>
         </div>
         {ann.body && <p className="mt-1 whitespace-pre-line text-[13px] leading-relaxed opacity-90">{ann.body}</p>}
-        <p className="mt-1 text-[11px] opacity-70">{meta}</p>
       </div>
       {dismissible && onDismiss && (
         <button

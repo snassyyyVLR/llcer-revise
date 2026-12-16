@@ -17,7 +17,7 @@ import {
   announcementExpiryToDate,
 } from "@/lib/constants";
 import { ANNOUNCEMENT_LEVEL_STYLES, AnnouncementItem, announcementLevelLabel } from "@/components/announcement-banner";
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Icon, Input, Spinner, Switch, Textarea, useToast } from "@/components/ui";
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, Icon, Input, Spinner, Switch, Textarea, useToast } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import type { Announcement, AnnouncementLevel } from "@/lib/types";
 
@@ -74,7 +74,7 @@ export default function AnnouncementsTab() {
         toast("Annonce mise à jour", "ok");
       } else {
         await createAnnouncement(profile, patch);
-        toast("Annonce publiée — elle est visible sur tout le site", "ok");
+        toast("Annonce publiée", "ok");
       }
       reset();
     } catch {
@@ -132,7 +132,7 @@ export default function AnnouncementsTab() {
           )}
         </div>
 
-        <Field label="Titre" required hint={`Court et clair (${ANNOUNCEMENT_TITLE_MAX} caractères max).`}>
+        <Field label="Titre" required>
           <Input
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -141,7 +141,7 @@ export default function AnnouncementsTab() {
           />
         </Field>
 
-        <Field label="Message" hint={`Facultatif — détails affichés sous le titre (${ANNOUNCEMENT_BODY_MAX} caractères max).`}>
+        <Field label="Message">
           <Textarea
             value={form.body}
             onChange={(e) => setForm({ ...form, body: e.target.value })}
@@ -183,12 +183,12 @@ export default function AnnouncementsTab() {
           </div>
         </div>
 
-        <Field label="Expiration (facultatif)" hint="Après cette date, l'annonce disparaît automatiquement du bandeau.">
+        <Field label="Expiration (facultatif)">
           <Input type="date" value={form.expiry} onChange={(e) => setForm({ ...form, expiry: e.target.value })} />
         </Field>
 
         <div className="space-y-2">
-          <p className="text-[12px] font-semibold text-ink">Aperçu (bandeau tel que vu par les étudiants)</p>
+          <p className="text-[12px] font-semibold text-ink">Aperçu</p>
           <AnnouncementItem ann={preview} />
         </div>
 
@@ -197,9 +197,6 @@ export default function AnnouncementsTab() {
             <Icon name={editing ? "check" : "megaphone"} size={15} />
             {editing ? "Enregistrer les modifications" : "Publier l'annonce"}
           </Button>
-          {form.title.trim() && form.body.trim().length === 0 && (
-            <span className="text-[11px] text-muted">Sans message, seul le titre sera affiché.</span>
-          )}
         </div>
       </Card>
 
@@ -220,7 +217,7 @@ export default function AnnouncementsTab() {
           <EmptyState
             icon="megaphone"
             title="Aucune annonce"
-            hint="Publiez votre première annonce : elle s'affichera en haut de chaque page pour tous les étudiants connectés."
+            hint="Publiez votre première annonce."
           />
         ) : (
           <div className="space-y-2">
@@ -261,19 +258,9 @@ export default function AnnouncementsTab() {
                 </div>
               );
             })}
-            <p className="pt-1 text-[11px] text-muted">
-              Ordre d&apos;affichage : les annonces rouges passent avant les oranges, puis les bleues ; au maximum 3 sont visibles
-              simultanément. Les annonces bleues et oranges peuvent être masquées par les étudiants ; les rouges restent visibles
-              jusqu&apos;à leur désactivation ou expiration.
-            </p>
           </div>
         )}
       </Card>
-
-      <Alert tone="info">
-        Les annonces s&apos;affichent en haut de chaque page du site pour tous les utilisateurs connectés. Chaque publication,
-        modification ou suppression est inscrite au journal d&apos;audit.
-      </Alert>
 
       <ConfirmDialog
         open={!!toDelete}
@@ -282,8 +269,7 @@ export default function AnnouncementsTab() {
         title="Supprimer l'annonce"
         message={
           <>
-            Supprimer définitivement l&apos;annonce <span className="font-semibold">{toDelete?.title}</span> ? Elle disparaîtra
-            immédiatement du bandeau de tous les utilisateurs.
+            Supprimer définitivement l&apos;annonce <span className="font-semibold">{toDelete?.title}</span> ?
           </>
         }
         confirmLabel="Supprimer"

@@ -241,7 +241,7 @@ export default function NouvelleFichePage() {
       {/* 1. Sources */}
       <Card className="mb-4 p-4">
         <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink">
-          <Badge tone="blue">1</Badge> Sources — leçons d&apos;un de vos groupes et leurs fichiers joints
+          <Badge tone="blue">1</Badge> Sources
         </h2>
         {myGroups.length === 0 ? (
           <p className="text-sm text-muted">
@@ -305,14 +305,13 @@ export default function NouvelleFichePage() {
               <div className="space-y-2 rounded-xl border border-line bg-slate-50/70 p-3">
                 <p className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
                   <Icon name="file" size={14} /> Fichiers joints des leçons sélectionnées
-                  <span className="font-normal text-muted">— leur contenu est utilisé pour la fiche</span>
                 </p>
                 {filesLoading ? (
                   <div className="flex justify-center py-1.5">
                     <Spinner size={16} className="text-accent" />
                   </div>
                 ) : fileRows.length === 0 ? (
-                  <p className="text-[12px] text-muted">Aucun fichier joint aux leçons sélectionnées (PDF, Word, PowerPoint… peuvent être ajoutés sur chaque leçon).</p>
+                  <p className="text-[12px] text-muted">Aucun fichier joint aux leçons sélectionnées.</p>
                 ) : (
                   <div className="space-y-1">
                     {fileRows.map((row) => (
@@ -336,7 +335,7 @@ export default function NouvelleFichePage() {
                         <FileBadge nom={row.att.nom} />
                         <span className="min-w-0 flex-1 truncate">{row.att.nom}</span>
                         <span className="shrink-0 text-[11px] text-muted">{formatFileSize(row.att.taille)}</span>
-                        {!row.extractable && <span className="shrink-0 text-[10px] text-muted">non extractible par l&apos;IA</span>}
+                        {!row.extractable && <span className="shrink-0 text-[10px] text-muted">non extractible</span>}
                       </label>
                     ))}
                   </div>
