@@ -30,15 +30,68 @@ export class FirestoreApiError extends Error {
   }
 }
 
-/** Extracts Google's structured error body (e.g. "PERMISSION_DENIED : Missing or insufficient permissions."). */
+/** Extracts Google's structured error body (e.g. "PERMISSION_DENIED : Missing or insufficient permissions.").
+ * Unary methods answer {"error":{...}} while streaming methods (batchGet) answer [{"error":{...}}, …] —
+ * both shapes carry the same error object, so handle them uniformly. */
 async function googleErrorDetail(res: Response): Promise<string> {
   try {
-    const j = (await res.json()) as { error?: { message?: string; status?: string } };
-    const parts = [j.error?.status, j.error?.message].filter(Boolean) as string[];
+    const j = (await res.json()) as
+      | { error?: { message?: string; status?: string } }
+      | Array<{ error?: { message?: string; status?: string } }>;
+    const errors = Array.isArray(j) ? j.map((item) => item.error) : [j.error];
+    const parts: string[] = [];
+    for (const e of errors) {
+      if (!e) continue;
+      for (const p of [e.status, e.message]) {
+        if (p && !parts.includes(p)) parts.push(p);
+      }
+    }
     return parts.join(" : ").slice(0, 300);
   } catch {
     return "";
   }
+}
+
+/** Parses a JSON-stream body: consecutive JSON values separated by whitespace/newlines.
+ * Used by streaming endpoints (documents:batchGet) whose body is NOT a single JSON value. */
+function parseJsonStream<T>(text: string): T[] {
+  const out: T[] = [];
+  let depth = 0;
+  let start = -1;
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (start === -1) {
+      if (c === "{" || c === "[") {
+        start = i;
+        depth = 1;
+        inStr = false;
+        esc = false;
+      }
+      continue;
+    }
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") {
+      depth--;
+      if (depth === 0) {
+        try {
+          out.push(JSON.parse(text.slice(start, i + 1)) as T);
+        } catch {
+          // skip a malformed fragment rather than losing the whole batch
+        }
+        start = -1;
+      }
+    }
+  }
+  return out;
 }
 
 function fromFs(fields: Record<string, FsValue> = {}): Record<string, unknown> {
@@ -108,16 +161,18 @@ export interface FetchedLesson {
 
 export async function fsBatchGetLessons(ids: string[], token: string): Promise<FetchedLesson[]> {
   if (ids.length === 0) return [];
-  const documents = ids.map((id) => `${BASE}/lessons/${id}`);
+  // batchGet requires RELATIVE resource names (projects/{p}/databases/{d}/documents/{path}).
+  // Full URLs (https://firestore.googleapis.com/...) are rejected with 400 INVALID_ARGUMENT.
+  const documents = ids.map((id) => `projects/${PROJECT_ID}/databases/(default)/documents/lessons/${id}`);
   const res = await fetch(`${BASE}:batchGet`, {
     method: "POST",
     headers: authHeaders(token),
     body: JSON.stringify({ documents }),
   });
   if (!res.ok) throw new FirestoreApiError("firestore_batchget_failed", res.status, await googleErrorDetail(res));
-  const data = (await res.json()) as Array<{ found?: FsDoc; missing?: string }>;
+  // The response is a stream of JSON objects (one per document), not a single JSON value.
   const out: FetchedLesson[] = [];
-  for (const item of data) {
+  for (const item of parseJsonStream<{ found?: FsDoc; missing?: string }>(await res.text())) {
     if (!item.found) continue;
     const f = fromFs(item.found.fields);
     out.push({
