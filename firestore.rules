@@ -1,0 +1,259 @@
+rules_version = '2';
+
+// LLCER Revise — Firestore security rules.
+// Deploy with: firebase deploy --only firestore:rules
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function me() {
+      return request.auth.uid;
+    }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(me())).data;
+    }
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(me()));
+    }
+    function isActive() {
+      return signedIn() && userExists() && userDoc().status == 'active';
+    }
+    function isAdmin() {
+      return signedIn() && userExists() && userDoc().role == 'admin';
+    }
+    function isSelf(uid) {
+      return signedIn() && me() == uid;
+    }
+    function membershipId(uid, gid) {
+      return uid + '_' + gid;
+    }
+    function isMemberOf(gid) {
+      return signedIn() && exists(/databases/$(database)/documents/memberships/$(membershipId(me(), gid)));
+    }
+    function groupDoc(gid) {
+      return get(/databases/$(database)/documents/groups/$(gid)).data;
+    }
+    function canManageGroup(gid) {
+      return isAdmin() || (signedIn() && userExists() && groupDoc(gid).ownerId == me());
+    }
+    function canManageCategory(cid) {
+      return isAdmin() || (signedIn() && userExists() && get(/databases/$(database)/documents/categories/$(cid)).data.ownerId == me());
+    }
+    function siteSettings() {
+      return get(/databases/$(database)/documents/settings/public).data;
+    }
+
+    // ---------- Users ----------
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if isSelf(uid)
+        && request.resource.data.status in ['active', 'pending']
+        && request.resource.data.role == 'member';
+      // Self can only update profile/read-state fields, claim admin if first user, or admin.
+      allow update: if isAdmin()
+        || (isSelf(uid)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['name', 'readState', 'lastActiveAt']))
+        || (isSelf(uid)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+            && request.resource.data.role == 'admin'
+            && getAfter(/databases/$(database)/documents/settings/bootstrap).data.adminUid == me());
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Site settings ----------
+    match /settings/public {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['siteName', 'allowlistDomains', 'approvalMode', 'selfServiceCategories',
+                    'selfServiceGroups', 'aiEnabled', 'globalChatEnabled'])
+        && request.resource.data.selfServiceCategories is bool
+        && request.resource.data.selfServiceGroups is bool;
+      allow update, delete: if isAdmin();
+    }
+
+    // Admin bootstrap: the FIRST user to claim it (atomic) becomes the site admin.
+    match /settings/bootstrap {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.adminUid == me() && !exists(/databases/$(database)/documents/settings/bootstrap);
+      allow update, delete: if isAdmin();
+    }
+
+    // ---------- Categories ----------
+    match /categories/{cid} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerId == me()
+        && (isAdmin() || (isActive() && siteSettings().selfServiceCategories == true));
+      allow update: if canManageCategory(cid);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Groups ----------
+    match /groups/{gid} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerId == me()
+        && (isAdmin() || (isActive() && siteSettings().selfServiceGroups == true
+            && get(/databases/$(database)/documents/categories/$(request.resource.data.categoryId)).data.isArchived != true))
+        && get(/databases/$(database)/documents/categories/$(request.resource.data.categoryId)).data.isLocked != true;
+      allow update: if canManageGroup(gid);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Memberships (per category+group pair) ----------
+    match /memberships/{mid} {
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        || (isSelf(request.resource.data.userId)
+            && isActive()
+            && groupDoc(request.resource.data.groupId).isLocked != true
+            && groupDoc(request.resource.data.groupId).isArchived != true);
+      // Ownership transfers: group owner or admin.
+      allow update: if canManageGroup(resource.data.groupId);
+      allow delete: if isAdmin() || isSelf(resource.data.userId);
+    }
+
+    // ---------- Subcategories ----------
+    match /subcategories/{sid} {
+      allow read: if signedIn();
+      function subGroup() {
+        return resource == null ? request.resource.data.groupId : resource.data.groupId;
+      }
+      allow create, update, delete: if canManageGroup(subGroup());
+    }
+
+    // ---------- Lessons ----------
+    match /lessons/{lid} {
+      allow read: if signedIn();
+      allow create: if isActive()
+        && request.resource.data.authorId == me()
+        && (isAdmin() || isMemberOf(request.resource.data.groupId)
+            || groupDoc(request.resource.data.groupId).ownerId == me());
+      // Author: edit content or soft-delete own post. Owner/admin: moderate only (pin, hide, restore).
+      allow update: if (isSelf(resource.data.authorId)
+          && resource.data.deletedAt == null
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['title', 'bodyMd', 'tags', 'subcategoryId', 'editedAt', 'attachmentsCount', 'deletedAt', 'deletedBy', 'deleteReason']))
+        || (isAdmin() && userExists()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['isPinned', 'attachmentsCount', 'deletedAt', 'deletedBy', 'deleteReason']))
+        || (canManageGroup(resource.data.groupId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['isPinned', 'attachmentsCount', 'deletedAt', 'deletedBy', 'deleteReason']));
+      allow delete: if isAdmin() || canManageGroup(resource.data.groupId);
+    }
+
+    // ---------- Lesson attachments (files stored as ordered Firestore chunks) ----------
+    match /lessons/{lid}/attachments/{aid} {
+      function lessonGroupId() {
+        return get(/databases/$(database)/documents/lessons/$(lid)).data.groupId;
+      }
+      function uploader() {
+        return resource != null
+          ? resource.data.uploadedBy
+          : get(/databases/$(database)/documents/lessons/$(lid)/attachments/$(aid)).data.uploadedBy;
+      }
+      allow read: if signedIn();
+      allow create: if isActive()
+        && request.resource.data.uploadedBy == me()
+        && request.resource.data.nom is string
+        && request.resource.data.nom.size() > 0
+        && request.resource.data.nom.size() <= 180
+        && request.resource.data.taille is number
+        && request.resource.data.taille >= 1
+        && request.resource.data.taille <= 20971520
+        && request.resource.data.chunks is number
+        && (isAdmin() || get(/databases/$(database)/documents/lessons/$(lid)).data.authorId == me())
+        && (isAdmin() || isMemberOf(lessonGroupId()) || groupDoc(lessonGroupId()).ownerId == me());
+      allow update: if false;
+      allow delete: if signedIn()
+        && (uploader() == me() || isAdmin() || canManageGroup(lessonGroupId()));
+
+      match /chunks/{c} {
+        allow read: if signedIn();
+        allow create: if isActive()
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() > 0
+          && request.resource.data.data.size() <= 800000
+          && request.resource.data.i is number
+          && uploader() == me();
+        allow update: if false;
+        allow delete: if signedIn()
+          && (uploader() == me() || isAdmin() || canManageGroup(lessonGroupId()));
+      }
+    }
+
+    // ---------- Group messages ----------
+    match /groupMessages/{mid} {
+      allow read: if signedIn();
+      allow create: if isActive()
+        && request.resource.data.authorId == me()
+        && (isAdmin() || isMemberOf(request.resource.data.groupId)
+            || groupDoc(request.resource.data.groupId).ownerId == me());
+      allow update: if (isSelf(resource.data.authorId)
+          && resource.data.deletedAt == null
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['body', 'editedAt', 'deletedAt', 'deletedBy', 'deleteReason']))
+        || (isAdmin() && userExists()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['deletedAt', 'deletedBy', 'deleteReason']))
+        || (canManageGroup(resource.data.groupId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['deletedAt', 'deletedBy', 'deleteReason']));
+      allow delete: if isAdmin() || canManageGroup(resource.data.groupId);
+    }
+
+    // ---------- Global messages ----------
+    match /globalMessages/{mid} {
+      allow read: if signedIn();
+      allow create: if isActive()
+        && request.resource.data.authorId == me()
+        && siteSettings().globalChatEnabled != false;
+      allow update: if (isSelf(resource.data.authorId)
+          && resource.data.deletedAt == null
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['body', 'editedAt', 'deletedAt', 'deletedBy', 'deleteReason']))
+        || (isAdmin() && userExists()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['deletedAt', 'deletedBy', 'deleteReason']));
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Revision sheets (private to the owner) ----------
+    match /revisionSheets/{sid} {
+      function sheetOwner() {
+        return resource != null ? resource.data.userId : request.resource.data.userId;
+      }
+      allow read, write: if signedIn() && sheetOwner() == me();
+      allow delete: if signedIn() && sheetOwner() == me();
+    }
+
+    // ---------- API credentials (BYOK, encrypted server-side; NEVER readable by admin) ----------
+    match /apiCredentials/{uid} {
+      allow read, write: if isSelf(uid);
+    }
+
+    // ---------- Audit log (append-only) ----------
+    match /auditLog/{aid} {
+      allow read: if isAdmin();
+      allow create: if signedIn() && request.resource.data.actorId == me();
+      allow update, delete: if false;
+    }
+
+    // ---------- First-party usage events ----------
+    match /usageEvents/{eid} {
+      allow read: if isAdmin();
+      allow create: if signedIn() && request.resource.data.userId == me();
+      allow update, delete: if false;
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
