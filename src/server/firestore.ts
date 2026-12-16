@@ -13,9 +13,33 @@ type FsValue = {
   arrayValue?: { values?: FsValue[] };
   mapValue?: { fields?: Record<string, FsValue> };
   timestampValue?: string;
+  bytesValue?: string; // base64
 };
 
 type FsDoc = { name: string; fields?: Record<string, FsValue> };
+
+/** Firestore REST failure carrying the status code and Google's own error detail (status string + message). */
+export class FirestoreApiError extends Error {
+  status: number;
+  detail: string;
+  constructor(kind: string, status: number, detail: string) {
+    super(`${kind}_${status}${detail ? ` — ${detail}` : ""}`);
+    this.name = "FirestoreApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+/** Extracts Google's structured error body (e.g. "PERMISSION_DENIED : Missing or insufficient permissions."). */
+async function googleErrorDetail(res: Response): Promise<string> {
+  try {
+    const j = (await res.json()) as { error?: { message?: string; status?: string } };
+    const parts = [j.error?.status, j.error?.message].filter(Boolean) as string[];
+    return parts.join(" : ").slice(0, 300);
+  } catch {
+    return "";
+  }
+}
 
 function fromFs(fields: Record<string, FsValue> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -25,6 +49,7 @@ function fromFs(fields: Record<string, FsValue> = {}): Record<string, unknown> {
     else if ("doubleValue" in v) out[k] = v.doubleValue;
     else if ("booleanValue" in v) out[k] = v.booleanValue;
     else if ("nullValue" in v) out[k] = null;
+    else if ("bytesValue" in v) out[k] = Buffer.from(v.bytesValue ?? "", "base64");
     else if ("arrayValue" in v) out[k] = (v.arrayValue?.values ?? []).map((x) => fromFs({ v: x }).v);
     else if ("mapValue" in v) out[k] = fromFs(v.mapValue?.fields ?? {});
     else if ("timestampValue" in v) out[k] = v.timestampValue;
@@ -54,7 +79,7 @@ function authHeaders(token: string): Record<string, string> {
 export async function fsGet(path: string, token: string): Promise<Record<string, unknown> | null> {
   const res = await fetch(`${BASE}/${path}`, { headers: authHeaders(token), cache: "no-store" });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`firestore_get_failed_${res.status}`);
+  if (!res.ok) throw new FirestoreApiError("firestore_get_failed", res.status, await googleErrorDetail(res));
   const doc = (await res.json()) as FsDoc;
   return fromFs(doc.fields);
 }
@@ -67,12 +92,12 @@ export async function fsPatch(path: string, data: Record<string, unknown>, token
     headers: authHeaders(token),
     body: JSON.stringify({ fields }),
   });
-  if (!res.ok) throw new Error(`firestore_patch_failed_${res.status}`);
+  if (!res.ok) throw new FirestoreApiError("firestore_patch_failed", res.status, await googleErrorDetail(res));
 }
 
 export async function fsDelete(path: string, token: string): Promise<void> {
   const res = await fetch(`${BASE}/${path}`, { method: "DELETE", headers: authHeaders(token) });
-  if (!res.ok && res.status !== 404) throw new Error(`firestore_delete_failed_${res.status}`);
+  if (!res.ok && res.status !== 404) throw new FirestoreApiError("firestore_delete_failed", res.status, await googleErrorDetail(res));
 }
 
 export interface FetchedLesson {
@@ -89,7 +114,7 @@ export async function fsBatchGetLessons(ids: string[], token: string): Promise<F
     headers: authHeaders(token),
     body: JSON.stringify({ documents }),
   });
-  if (!res.ok) throw new Error(`firestore_batchget_failed_${res.status}`);
+  if (!res.ok) throw new FirestoreApiError("firestore_batchget_failed", res.status, await googleErrorDetail(res));
   const data = (await res.json()) as Array<{ found?: FsDoc; missing?: string }>;
   const out: FetchedLesson[] = [];
   for (const item of data) {
@@ -110,4 +135,41 @@ export async function fsGetSettings(token: string): Promise<Record<string, unkno
   } catch {
     return null;
   }
+}
+
+export interface FetchedAttachmentFile {
+  nom: string;
+  mime: string;
+  buffer: Buffer;
+}
+
+/** Reassembles a lesson attachment (ordered Firestore chunk docs) into a Buffer, under the caller's token. */
+export async function fsFetchAttachmentFile(lessonId: string, attachmentId: string, token: string): Promise<FetchedAttachmentFile | null> {
+  const meta = await fsGet(`lessons/${lessonId}/attachments/${attachmentId}`, token);
+  if (!meta || typeof meta.nom !== "string") return null;
+
+  // No orderBy param here: documents.list is paginated and chunks are re-ordered by their
+  // `i` field below, so a query-param mistake cannot turn into a 400 for the whole request.
+  const parts: Buffer[] = [];
+  let pageToken: string | undefined;
+  do {
+    const url = `${BASE}/lessons/${lessonId}/attachments/${attachmentId}/chunks?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+    const res = await fetch(url, { headers: authHeaders(token), cache: "no-store" });
+    if (!res.ok) throw new FirestoreApiError("firestore_list_failed", res.status, await googleErrorDetail(res));
+    const data = (await res.json()) as { documents?: Array<{ fields?: Record<string, FsValue> }>; nextPageToken?: string };
+    for (const d of data.documents ?? []) {
+      const f = fromFs(d.fields ?? {});
+      const idx = typeof f.i === "number" ? f.i : parts.length;
+      parts[idx] = Buffer.isBuffer(f.data) ? f.data : Buffer.alloc(0);
+    }
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+
+  const expected = typeof meta.chunks === "number" ? meta.chunks : parts.length;
+  if (parts.length === 0 || parts.length !== expected || parts.some((p) => p === undefined || p.length === 0)) return null;
+  return {
+    nom: meta.nom,
+    mime: typeof meta.mime === "string" ? meta.mime : "",
+    buffer: Buffer.concat(parts),
+  };
 }

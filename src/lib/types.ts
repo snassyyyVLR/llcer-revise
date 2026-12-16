@@ -119,6 +119,8 @@ export interface RevisionSheet {
   userId: string;
   title: string;
   sourceRefs: string[];
+  /** "lessonId/attachmentId" — pièces jointes de leçons utilisées comme sources IA (facultatif). */
+  sourceFiles?: string[];
   template: string;
   model: string;
   contentMd: string;

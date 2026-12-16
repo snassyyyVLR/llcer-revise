@@ -18,6 +18,7 @@ import {
   updateGroup,
 } from "@/lib/store";
 import { Badge, Button, Icon, Input, Modal, Select, Spinner, Textarea, useToast } from "@/components/ui";
+import { useMemberCounts } from "@/lib/use-counts";
 import type { AppUser, Category, Group } from "@/lib/types";
 
 type Action =
@@ -48,6 +49,9 @@ export default function StructureTab() {
   useEffect(() => subscribeCategories(setCategories), []);
   useEffect(() => subscribeGroups(null, setGroups), []);
   useEffect(() => subscribeUsers(setUsers), []);
+
+  // Live member counts — the denormalized memberCount is not maintained on self-service joins/leaves.
+  const memberCounts = useMemberCounts(groups.map((g) => g.id));
 
   const groupsOf = (categoryId: string) => groups.filter((g) => g.categoryId === categoryId).sort((a, b) => a.position - b.position);
   const otherCats = (cat: Category) => (categories ?? []).filter((c) => c.id !== cat.id);
@@ -175,7 +179,7 @@ export default function StructureTab() {
                   </Badge>
                 )}
                 {g.isArchived && <Badge tone="neutral">Archivé</Badge>}
-                <span className="text-[12px] text-muted">· {g.memberCount} membres · {g.ownerName}</span>
+                <span className="text-[12px] text-muted">· {memberCounts[g.id] ?? 0} membres · {g.ownerName}</span>
                 <div className="ml-auto flex items-center gap-1">
                   <IconBtn icon="up" label="Monter" onClick={() => runInline(() => reorderGroups(me!, groupsOf(c.id), g.id, "up"))} />
                   <IconBtn icon="down" label="Descendre" onClick={() => runInline(() => reorderGroups(me!, groupsOf(c.id), g.id, "down"))} />

@@ -6,12 +6,18 @@ import { useRouter } from "next/navigation";
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 import { useAuth } from "@/contexts/auth";
-import { saveSheet, subscribeGroups } from "@/lib/store";
+import { saveSheet, subscribeGroups, getLessonAttachments } from "@/lib/store";
 import { Markdown } from "@/lib/markdown";
 import { Alert, Badge, Button, Card, EmptyState, Icon, Input, PageHeader, Select, Spinner, Textarea, useToast } from "@/components/ui";
-import { copyText, downloadFile } from "@/lib/utils";
-import { SHEET_TEMPLATES } from "@/lib/constants";
-import type { Group, Lesson } from "@/lib/types";
+import { FileBadge } from "@/components/attachments";
+import { copyText, downloadFile, formatFileSize } from "@/lib/utils";
+import { attachmentExt, isExtractableExt, SHEET_TEMPLATES } from "@/lib/constants";
+import type { AttachmentMeta, Group, Lesson } from "@/lib/types";
+
+interface SourcesNote {
+  included: string[];
+  skipped: Array<{ nom: string; reason: string }>;
+}
 
 export default function NouvelleFichePage() {
   const { profile, settings, memberships } = useAuth();
@@ -22,6 +28,10 @@ export default function NouvelleFichePage() {
   const [groupId, setGroupId] = useState("");
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [lessonFiles, setLessonFiles] = useState<Record<string, AttachmentMeta[]>>({});
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [sourcesNote, setSourcesNote] = useState<SourcesNote | null>(null);
   const [instructions, setInstructions] = useState("");
   const [template, setTemplate] = useState("fiche");
   const [customPrompt, setCustomPrompt] = useState("");
@@ -68,7 +78,56 @@ export default function NouvelleFichePage() {
       .catch(() => setLessons([]));
   }, [groupId]);
 
-  const generateEnabled = !!profile && hasKey && selected.size > 0 && (template !== "custom" || customPrompt.trim().length > 5);
+  // Attachments of the selected lessons become candidate AI sources (extractable ones pre-selected).
+  useEffect(() => {
+    if (selected.size === 0) {
+      setLessonFiles({});
+      setSelectedFiles(new Set());
+      setSourcesNote(null);
+      return;
+    }
+    let alive = true;
+    setFilesLoading(true);
+    Promise.all(
+      [...selected].map(
+        async (lid) => [lid, await getLessonAttachments(lid).catch(() => [] as AttachmentMeta[])] as const
+      )
+    ).then((pairs) => {
+      if (!alive) return;
+      const map: Record<string, AttachmentMeta[]> = {};
+      const auto = new Set<string>();
+      for (const [lid, atts] of pairs) {
+        map[lid] = atts;
+        for (const a of atts) {
+          if (isExtractableExt(attachmentExt(a.nom))) auto.add(`${lid}/${a.id}`);
+        }
+      }
+      setLessonFiles(map);
+      setSelectedFiles(auto);
+      setFilesLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [selected]);
+
+  const fileRows = useMemo(() => {
+    const rows: Array<{ ref: string; lessonTitle: string; att: AttachmentMeta; extractable: boolean }> = [];
+    if (!lessons) return rows;
+    for (const l of lessons) {
+      if (!selected.has(l.id)) continue;
+      for (const att of lessonFiles[l.id] ?? []) {
+        rows.push({ ref: `${l.id}/${att.id}`, lessonTitle: l.title, att, extractable: isExtractableExt(attachmentExt(att.nom)) });
+      }
+    }
+    return rows;
+  }, [lessons, selected, lessonFiles]);
+
+  const generateEnabled =
+    !!profile &&
+    hasKey &&
+    (selected.size > 0 || selectedFiles.size > 0) &&
+    (template !== "custom" || customPrompt.trim().length > 5);
 
   const generate = async () => {
     if (!profile || generating) return;
@@ -76,6 +135,7 @@ export default function NouvelleFichePage() {
     if (!user) return;
     setError(null);
     setOutput("");
+    setSourcesNote(null);
     setGenerating(true);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -84,7 +144,7 @@ export default function NouvelleFichePage() {
       const res = await fetch("/api/ai/generate", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ refs: [...selected], template, instructions, customPrompt }),
+        body: JSON.stringify({ refs: [...selected], files: [...selectedFiles], template, instructions, customPrompt }),
         signal: controller.signal,
       });
       if (!res.ok) {
@@ -92,6 +152,14 @@ export default function NouvelleFichePage() {
         setError(data.error ?? "Erreur de génération.");
         setGenerating(false);
         return;
+      }
+      const srcHeader = res.headers.get("x-ai-sources");
+      if (srcHeader) {
+        try {
+          setSourcesNote(JSON.parse(decodeURIComponent(srcHeader)) as SourcesNote);
+        } catch {
+          setSourcesNote(null);
+        }
       }
       const reader = res.body?.getReader();
       if (!reader) {
@@ -123,6 +191,7 @@ export default function NouvelleFichePage() {
       await saveSheet(profile, {
         title: finalTitle,
         sourceRefs: [...selected],
+        sourceFiles: selectedFiles.size > 0 ? [...selectedFiles] : undefined,
         template,
         model: "IA",
         contentMd: output,
@@ -172,7 +241,7 @@ export default function NouvelleFichePage() {
       {/* 1. Sources */}
       <Card className="mb-4 p-4">
         <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink">
-          <Badge tone="blue">1</Badge> Sources — leçons d&apos;un de vos groupes
+          <Badge tone="blue">1</Badge> Sources — leçons d&apos;un de vos groupes et leurs fichiers joints
         </h2>
         {myGroups.length === 0 ? (
           <p className="text-sm text-muted">
@@ -224,10 +293,54 @@ export default function NouvelleFichePage() {
                         className="h-4 w-4 shrink-0 accent-blue-600"
                       />
                       <span className="min-w-0 flex-1 truncate">{l.title}</span>
-                      <span className="shrink-0 text-[11px] text-muted">{l.bodyMd.length} car.</span>
+                      <span className="shrink-0 text-[11px] text-muted">{l.bodyMd.length} car.{l.attachmentsCount ? ` · ${l.attachmentsCount} fichier${l.attachmentsCount !== 1 ? "s" : ""}` : ""}</span>
                     </label>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Fichiers joints des leçons sélectionnées — sources IA supplémentaires */}
+            {selected.size > 0 && (
+              <div className="space-y-2 rounded-xl border border-line bg-slate-50/70 p-3">
+                <p className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                  <Icon name="file" size={14} /> Fichiers joints des leçons sélectionnées
+                  <span className="font-normal text-muted">— leur contenu est utilisé pour la fiche</span>
+                </p>
+                {filesLoading ? (
+                  <div className="flex justify-center py-1.5">
+                    <Spinner size={16} className="text-accent" />
+                  </div>
+                ) : fileRows.length === 0 ? (
+                  <p className="text-[12px] text-muted">Aucun fichier joint aux leçons sélectionnées (PDF, Word, PowerPoint… peuvent être ajoutés sur chaque leçon).</p>
+                ) : (
+                  <div className="space-y-1">
+                    {fileRows.map((row) => (
+                      <label
+                        key={row.ref}
+                        title={`${row.lessonTitle} — ${row.att.nom}`}
+                        className={`flex items-center gap-2.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm ${row.extractable ? "" : "opacity-60"}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedFiles.has(row.ref)}
+                          disabled={!row.extractable}
+                          onChange={(e) => {
+                            const next = new Set(selectedFiles);
+                            if (e.target.checked) next.add(row.ref);
+                            else next.delete(row.ref);
+                            setSelectedFiles(next);
+                          }}
+                          className="h-4 w-4 shrink-0 accent-blue-600"
+                        />
+                        <FileBadge nom={row.att.nom} />
+                        <span className="min-w-0 flex-1 truncate">{row.att.nom}</span>
+                        <span className="shrink-0 text-[11px] text-muted">{formatFileSize(row.att.taille)}</span>
+                        {!row.extractable && <span className="shrink-0 text-[10px] text-muted">non extractible par l&apos;IA</span>}
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -298,10 +411,30 @@ export default function NouvelleFichePage() {
             </Button>
           )}
         </div>
-        <p className="mt-1.5 text-[11px] text-muted">{selected.size} leçon(s) sélectionnée(s) · 10 générations / heure</p>
+        <p className="mt-1.5 text-[11px] text-muted">
+          {selected.size} leçon(s) et {selectedFiles.size} fichier(s) joint(s) sélectionné(s) · 10 générations / heure
+        </p>
         {error && (
           <Alert tone="error" className="mt-3">
             {error}
+          </Alert>
+        )}
+        {sourcesNote && (sourcesNote.included.length > 0 || sourcesNote.skipped.length > 0) && (
+          <Alert tone={sourcesNote.skipped.length > 0 ? "warn" : "info"} className="mt-3">
+            {sourcesNote.included.length > 0 && (
+              <p>
+                Contenu extrait de : <span className="font-medium">{sourcesNote.included.join(", ")}</span>
+              </p>
+            )}
+            {sourcesNote.skipped.length > 0 && (
+              <p className={sourcesNote.included.length > 0 ? "mt-1" : ""}>
+                {sourcesNote.skipped.map((s, i) => (
+                  <span key={i} className="block">
+                    Ignoré — {s.nom} : {s.reason}
+                  </span>
+                ))}
+              </p>
+            )}
           </Alert>
         )}
         {(generating || output) && (

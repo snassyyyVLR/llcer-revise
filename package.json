@@ -9,10 +9,12 @@
     "seed": "node scripts/seed.mjs"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "firebase": "^11.10.0",
     "next": "14.2.35",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@types/node": "^20",

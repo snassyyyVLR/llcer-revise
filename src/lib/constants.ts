@@ -115,3 +115,13 @@ export function attachmentExt(nom: string): string {
   const m = nom.toLowerCase().match(/\.([a-z0-9]+)$/);
   return m ? m[1] : "";
 }
+
+// ---------- Fiches IA : pièces jointes utilisables comme sources ----------
+
+// Extensions dont le texte peut être extrait côté serveur pour la génération de fiches.
+// Les formats binaires hérités (.doc/.ppt/.odp) et les PDF scannés ne donnent pas de texte fiable.
+export const AI_EXTRACTABLE_EXT = ["pdf", "docx", "odt", "pptx", "txt"] as const;
+
+export function isExtractableExt(ext: string): boolean {
+  return (AI_EXTRACTABLE_EXT as readonly string[]).includes(ext);
+}

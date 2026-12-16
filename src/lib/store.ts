@@ -668,6 +668,12 @@ export function subscribeAttachments(lessonId: string, cb: (list: AttachmentMeta
   );
 }
 
+/** One-shot fetch of a lesson's attachment metadata (used to pick AI sources for fiches). */
+export async function getLessonAttachments(lessonId: string): Promise<AttachmentMeta[]> {
+  const qs = await getDocs(query(collection(db, LESSONS, lessonId, ATTACHMENTS), orderBy("createdAt", "asc"), limit(50)));
+  return snapList<AttachmentMeta>(qs);
+}
+
 export async function uploadAttachment(
   user: AppUser,
   lessonId: string,
@@ -818,6 +824,7 @@ export function subscribeMySheets(uid: string, cb: (list: RevisionSheet[]) => vo
 export interface SheetInput {
   title: string;
   sourceRefs: string[];
+  sourceFiles?: string[]; // "lessonId/attachmentId" — pièces jointes utilisées comme sources
   template: string;
   model: string;
   contentMd: string;

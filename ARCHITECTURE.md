@@ -37,7 +37,7 @@ Décisions d'architecture, modèle de données et mécanismes de sécurité. Com
 | `lessons` | auto | groupId, subcategoryId (null), authorId, authorName (dénorm.), title, bodyMd, tags, isPinned, createdAt, editedAt, deletedAt, deletedBy, deleteReason |
 | `groupMessages` | auto | groupId, subcategoryId (null), authorId, authorName, body, createdAt, editedAt, deletedAt, deletedBy, deleteReason |
 | `globalMessages` | auto | authorId, authorName, body, createdAt, editedAt, deletedAt, deletedBy, deleteReason |
-| `revisionSheets` | auto | userId (privé), title, sourceRefs, template, model, contentMd, createdAt, updatedAt |
+| `revisionSheets` | auto | userId (privé), title, sourceRefs, sourceFiles? (réf. pièces jointes utilisées comme sources IA), template, model, contentMd, createdAt, updatedAt |
 | `apiCredentials` | uid | provider, baseUrl, model, keyHint (4 derniers caractères), ciphertext/iv/tag (AES-256-GCM), updatedAt — **lisible uniquement par son propriétaire** |
 | `auditLog` | auto | actorId, actorName, action, targetType, targetId, targetLabel, reason, createdAt — **append-only** (pas d'update/delete en règles) |
 | `usageEvents` | auto | userId, type (`session`, `signup`, `lesson_create`, `message_post`, `global_message_post`, `ai_generate`, `join_group`), groupId?, categoryId?, createdAt — **lecture admin uniquement** |
@@ -46,10 +46,11 @@ Décisions d'architecture, modèle de données et mécanismes de sécurité. Com
 suffixe `-2`, `-3`. À la création, comparaison avec les noms existants au même niveau : égalité normalisée, inclusion,
 ou distance de Levenshtein ≤ max(2, 20 %) → avertissement avec « Aller à l'existant / Créer quand même ».
 
-**Compteurs dénormalisés** : `groupCount` (catégories, maintenu par les créateurs de groupes et l'admin) et
-`lastActivityAt` (maintenu à chaque publication). `memberCount` n'est **pas** maintenu par les membres (les règles
-refusent à un membre d'écrire dans `groups`) : les compteurs affichés utilisent des requêtes `getCountFromServer`
-(`useMemberCounts`), recalculées toutes les 60 s. Les champs restent tolérés à la lecture (fallback).
+**Compteurs dénormalisés** : `groupCount` (catégories) et `lastActivityAt` (maintenu à chaque publication).
+**`memberCount` n'est PAS fiable** (non maintenu par les membres : les règles refusent d'écrire dans `groups` ; il
+dérive aussi après fusions/déplacements qui ne touchent que `categoryId`) : **aucun affichage ne doit s'y fier** — les
+pages utilisent des requêtes `getCountFromServer` (`useMemberCounts`, rafraîchies toutes les 60 s) et comptent les
+groupes depuis l'abonnement live (hors archivés). Les champs restent tolérés à la lecture (fallback historique).
 
 ## 3. Sécurité (`firestore.rules`)
 
@@ -85,10 +86,15 @@ Principe : **authentifié ≠ autorisé**. Points clés :
    Stockage : `ciphertext`, `iv`, `tag` base64 dans `apiCredentials/{uid}` + `keyHint` (••••1234).
 4. **Décryption** : uniquement en mémoire des routes `/api/ai/test` et `/api/ai/generate`. Jamais journalisée, jamais
    renvoyée au client, jamais lisible par l'admin (règles) ni incluse dans les analytics.
-5. **Génération** : `POST /api/ai/generate` → re-lit les leçons sources via l'API REST Firestore **avec le jeton de
-   l'appelant** (les règles s'appliquent), construit le prompt (4 templates FR, plafond 24 000 caractères), appelle le
-   fournisseur en **streaming** et relaie les deltas en `text/plain`. Erreurs traduites en messages français
-   (clé invalide, quota, timeout, désactivé par l'admin, limite horaire).
+5. **Génération** : `POST /api/ai/generate` → re-lit les leçons sources **et leurs pièces jointes** via l'API REST
+   Firestore **avec le jeton de l'appelant** (les règles s'appliquent), extrait le texte des fichiers (PDF/DOCX/ODT/PPTX/TXT
+   via `unpdf` + `fflate`, plafonds : 12 000 car./leçon, 14 000 car./fichier, 24 000 car. leçons + 36 000 car. fichiers),
+   construit le prompt (4 templates FR), appelle le fournisseur en **streaming** et relaie les deltas en `text/plain`.
+   Les fichiers utilisés ou ignorés (PDF scanné, .doc binaire, fichier illisible…) sont renvoyés dans l'en-tête
+   `x-ai-sources` et affichés dans l'UI sans polluer la fiche enregistrée. Les erreurs Firestore REST sont
+   typées (`FirestoreApiError` : statut + détail Google) et traduites en messages français précis au lieu d'un
+   « accès refusé » générique. Erreurs fournisseur traduites en français (clé invalide, quota, timeout, désactivé par
+   l'admin, limite horaire).
 6. **Anthropic** : traduction automatique vers l'API Messages (`x-api-key`, `anthropic-version`, SSE
    `content_block_delta`). Les fournisseurs OpenAI-compatible (OpenAI, TokenHarbor, Ollama/vLLM/LM Studio) passent par
    `/chat/completions` avec `stream: true`.

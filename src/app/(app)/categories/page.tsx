@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/auth";
 import { subscribeCategories, subscribeGroups } from "@/lib/store";
+import { useMemberCounts } from "@/lib/use-counts";
 import { Avatar, Badge, Button, Card, EmptyState, Icon, Input, PageHeader, Spinner } from "@/components/ui";
 import { CreateCategoryDialog } from "@/components/create-dialogs";
 import { normalizeName, timeAgo } from "@/lib/utils";
@@ -19,16 +20,23 @@ export default function CategoriesPage() {
   useEffect(() => subscribeCategories(setCategories), []);
   useEffect(() => subscribeGroups(null, setGroups), []);
 
+  // Live, rule-safe counts: the denormalized groupCount/memberCount fields are not
+  // maintained by self-service joins/leaves and drift after merges/moves, so compute
+  // everything from the subscriptions + count queries instead (same as the detail page).
+  const visibleGroups = useMemo(() => (groups ?? []).filter((g) => !g.isArchived), [groups]);
+  const memberCounts = useMemberCounts(visibleGroups.map((g) => g.id));
+
   const stats = useMemo(() => {
-    const map = new Map<string, { members: number; lastActivity: number }>();
-    for (const g of groups ?? []) {
-      const s = map.get(g.categoryId) ?? { members: 0, lastActivity: 0 };
-      s.members += g.memberCount ?? 0;
+    const map = new Map<string, { groups: number; members: number; lastActivity: number }>();
+    for (const g of visibleGroups) {
+      const s = map.get(g.categoryId) ?? { groups: 0, members: 0, lastActivity: 0 };
+      s.groups += 1;
+      s.members += memberCounts[g.id] ?? 0;
       s.lastActivity = Math.max(s.lastActivity, g.lastActivityAt ?? 0);
       map.set(g.categoryId, s);
     }
     return map;
-  }, [groups]);
+  }, [visibleGroups, memberCounts]);
 
   const filtered = useMemo(() => {
     if (!categories) return [];
@@ -78,7 +86,7 @@ export default function CategoriesPage() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((c) => {
-            const s = stats.get(c.id) ?? { members: 0, lastActivity: 0 };
+            const s = stats.get(c.id) ?? { groups: 0, members: 0, lastActivity: 0 };
             return (
               <Link key={c.id} href={`/categories/${c.slug}`} className="block">
                 <Card className="flex h-full flex-col p-4">
@@ -88,7 +96,7 @@ export default function CategoriesPage() {
                       <div className="min-w-0">
                         <h3 className="truncate font-semibold text-ink">{c.name}</h3>
                         <p className="text-[11px] text-muted">
-                          {c.groupCount} groupe{c.groupCount !== 1 ? "s" : ""} · {s.members} membre{!s || s.members !== 1 ? "s" : ""}
+                          {s.groups} groupe{s.groups !== 1 ? "s" : ""} · {s.members} membre{s.members !== 1 ? "s" : ""}
                         </p>
                       </div>
                     </div>

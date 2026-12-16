@@ -12,10 +12,18 @@ export interface SourceLesson {
   bodyMd: string;
 }
 
-const MAX_TOTAL_CHARS = 24_000;
-const MAX_LESSON_CHARS = 12_000;
+export interface SourceFile {
+  nom: string;
+  text: string;
+}
 
-export function promptFor(template: string, instructions: string, customPrompt: string, lessons: SourceLesson[]): { system: string; user: string } {
+const MAX_LESSON_CHARS = 12_000;
+const MAX_FILE_CHARS = 14_000; // per attachment
+const MAX_FILES = 12; // safety net; the route already caps the request
+const MAX_LESSON_POOL = 24_000; // lesson bodies keep the historical budget
+const MAX_FILE_POOL = 36_000; // attachments get their own, larger pool — total prompt ≤ 60k chars
+
+export function promptFor(template: string, instructions: string, customPrompt: string, lessons: SourceLesson[], files: SourceFile[] = []): { system: string; user: string } {
   let system: string;
   switch (template) {
     case "vocabulaire":
@@ -28,7 +36,7 @@ export function promptFor(template: string, instructions: string, customPrompt: 
       break;
     case "custom":
       system =
-        "Tu es un assistant pédagogique LLCER. Suis précisément les consignes de l'utilisateur et rédige la réponse en markdown, à partir des leçons fournies.";
+        "Tu es un assistant pédagogique LLCER. Suis précisément les consignes de l'utilisateur et rédige la réponse en markdown, à partir des sources fournies (leçons et documents joints).";
       break;
     case "fiche":
     default:
@@ -48,11 +56,26 @@ export function promptFor(template: string, instructions: string, customPrompt: 
   for (const l of lessons) {
     const body = l.bodyMd.length > MAX_LESSON_CHARS ? `${l.bodyMd.slice(0, MAX_LESSON_CHARS)}…[tronquée]` : l.bodyMd;
     const block = `### Leçon : ${l.title}\n${body}`;
-    if (total + block.length > MAX_TOTAL_CHARS) break;
+    if (total + block.length > MAX_LESSON_POOL) break;
     total += block.length;
     parts.push(block);
   }
-  const user = `Sources (leçons partagées par la classe) :\n\n${parts.join("\n\n---\n\n")}\n\n---\n\nGénère le document demandé à partir de ces sources.`;
+
+  // Attachment texts: separate budget so lesson bodies are never crowded out by a big PDF.
+  const fileParts: string[] = [];
+  let fileTotal = 0;
+  for (const f of files.slice(0, MAX_FILES)) {
+    const body = f.text.length > MAX_FILE_CHARS ? `${f.text.slice(0, MAX_FILE_CHARS)}…[tronquée]` : f.text;
+    const block = `### Document joint : ${f.nom}\n${body}`;
+    if (fileTotal + block.length > MAX_FILE_POOL) break;
+    fileTotal += block.length;
+    fileParts.push(block);
+  }
+
+  const lessonSection = parts.length > 0 ? `Sources (leçons partagées par la classe) :\n\n${parts.join("\n\n---\n\n")}` : "";
+  const fileSection = fileParts.length > 0 ? `Sources (documents joints aux leçons) :\n\n${fileParts.join("\n\n---\n\n")}` : "";
+  const sections = [lessonSection, fileSection].filter(Boolean);
+  const user = `${sections.join("\n\n---\n\n")}\n\n---\n\nGénère le document demandé à partir de ces sources.`;
   return { system, user };
 }
 

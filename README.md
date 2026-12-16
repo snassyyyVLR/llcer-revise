@@ -93,7 +93,10 @@ Comptes de démonstration (à changer après la première connexion) :
 - **Fiches IA (BYOK)** : fournisseurs **OpenAI**, **Anthropic**, **TokenHarbor** (compatible OpenAI), **personnalisé**
   (Ollama, vLLM, LM Studio). Clé chiffrée côté serveur (AES-256-GCM, HKDF par utilisateur), proxy serveur (aucune clé
   côté navigateur après saisie), génération en streaming markdown, 4 modèles de fiche, enregistrement/copie/téléchargement,
-  régénération, limite 10 générations/heure.
+  régénération, limite 10 générations/heure. **Sources** : leçons sélectionnées **+ leurs pièces jointes** — le texte des
+  PDF (couche texte), DOCX, ODT, PPTX et TXT est extrait côté serveur au moment de la génération (les .doc/.ppt/.odp
+  binaires et les PDF sans couche texte sont signalés comme non extractibles) ; les fichiers utilisés ou ignorés sont
+  affichés avant le contenu généré.
 - **Administration** : utilisateurs (statuts, adhésions, export RGPD, suppression/anonymisation), contenu (leçons,
   messages, sous-catégories — masquer/restaurer/supprimer avec motif), structure (renommer, réordonner, verrouiller,
   archiver, fusionner, supprimer avec réaffectation, transférer), statistiques (DAU/WAU/MAU, séries quotidiennes,
