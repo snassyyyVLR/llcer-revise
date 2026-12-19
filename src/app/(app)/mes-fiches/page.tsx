@@ -34,7 +34,7 @@ export default function MesFichesPage() {
     <div className="mx-auto max-w-5xl">
       <PageHeader
         title="Mes fiches de révision"
-        subtitle={settings.aiEnabled ? "Générées avec votre clé IA, stockées ici" : "Fonctionnalité IA désactivée"}
+        subtitle={settings.aiEnabled ? "Générées avec la clé du site ou la vôtre, stockées ici" : "Fonctionnalité IA désactivée"}
         actions={
           <Link href="/mes-fiches/nouvelle">
             <Button disabled={!settings.aiEnabled}>

@@ -185,13 +185,17 @@ export default function ProfilPage() {
 
       <Card className="p-5">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-semibold text-ink">Intelligence artificielle (BYOK)</h2>
+          <h2 className="font-semibold text-ink">Intelligence artificielle — clé personnelle (facultatif)</h2>
           {!loadingCred && meta && <Badge tone="green">Configurée · {meta.keyHint}</Badge>}
         </div>
         {!settings.aiEnabled ? (
           <Alert tone="info">La génération de fiches est désactivée par l&apos;administrateur.</Alert>
         ) : (
           <div className="space-y-4">
+            <Alert tone="info">
+              La génération gratuite (GLM-4.7 Flash, limitée) fonctionne sans clé. Ajoutez votre propre clé ci-dessous pour
+              utiliser votre propre quota de générations (10 par heure).
+            </Alert>
             <Field label="Fournisseur">
               <Select
                 value={provider}
@@ -264,7 +268,7 @@ export default function ProfilPage() {
         onClose={() => setConfirmDeleteKey(false)}
         onConfirm={deleteCredentials}
         title="Supprimer la clé API"
-        message={<p>Vos réglages IA et votre clé chiffrée seront supprimés. La génération de fiches sera indisponible jusqu&apos;à une nouvelle configuration.</p>}
+        message={<p>Vos réglages IA et votre clé chiffrée seront supprimés. La génération gratuite du site reste disponible ; votre clé personnelle ne sera plus utilisée.</p>}
         confirmLabel="Supprimer"
         danger
       />

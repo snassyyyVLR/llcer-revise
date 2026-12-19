@@ -44,6 +44,16 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     models: ["claude-3-5-haiku-latest", "claude-3-5-sonnet-latest", "claude-3-7-sonnet-latest"],
   },
   {
+    id: "zai",
+    label: "Z.ai (GLM)",
+    kind: "openai-compatible",
+    baseUrl: "https://api.z.ai/api/paas/v4",
+    baseUrlEditable: false,
+    defaultModel: "glm-4.7-flash",
+    models: ["glm-4.7-flash", "glm-4.5-flash", "glm-4.7", "glm-5.3-flash", "glm-5.4"],
+    hint: "Clé API Z.ai — GLM-4.7-Flash est gratuit côté Z.ai (limites visibles dans votre console Z.ai).",
+  },
+  {
     id: "tokenharbor",
     label: "TokenHarbor",
     kind: "openai-compatible",

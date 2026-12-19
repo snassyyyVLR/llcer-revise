@@ -12,7 +12,7 @@ import { Alert, Badge, Button, Card, EmptyState, Icon, Input, PageHeader, Select
 import { FileBadge } from "@/components/attachments";
 import { copyText, downloadFile, formatFileSize } from "@/lib/utils";
 import { attachmentExt, isExtractableExt, SHEET_TEMPLATES } from "@/lib/constants";
-import type { AttachmentMeta, Group, Lesson } from "@/lib/types";
+import type { AttachmentMeta, Group, Lesson, SiteAiInfo } from "@/lib/types";
 
 interface SourcesNote {
   included: string[];
@@ -37,6 +37,11 @@ export default function NouvelleFichePage() {
   const [customPrompt, setCustomPrompt] = useState("");
   const [title, setTitle] = useState("");
   const [hasKey, setHasKey] = useState<boolean | null>(null);
+  const [credModel, setCredModel] = useState("");
+  const [siteInfo, setSiteInfo] = useState<SiteAiInfo | null>(null);
+  const [mode, setMode] = useState<"site" | "byok">("byok");
+  const [modeChosen, setModeChosen] = useState(false);
+  const [generatedWith, setGeneratedWith] = useState<{ mode: "site" | "byok"; label: string } | null>(null);
   const [output, setOutput] = useState("");
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,9 +57,38 @@ export default function NouvelleFichePage() {
   useEffect(() => {
     if (!profile) return;
     getDoc(doc(db, "apiCredentials", profile.uid))
-      .then((s) => setHasKey(s.exists() && !!s.data()?.ciphertext))
+      .then((s) => {
+        setHasKey(s.exists() && !!s.data()?.ciphertext);
+        setCredModel(String(s.data()?.model ?? ""));
+      })
       .catch(() => setHasKey(false));
   }, [profile?.uid]);
+
+  // website-provided free mode availability + limits (never contains a key)
+  useEffect(() => {
+    if (!profile) return;
+    let alive = true;
+    (async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (!token) throw new Error("no token");
+        const res = await fetch("/api/ai/config", { headers: { authorization: `Bearer ${token}` } });
+        const data = (await res.json().catch(() => ({}))) as { site?: SiteAiInfo };
+        if (alive) setSiteInfo(data.site ?? { available: false });
+      } catch {
+        if (alive) setSiteInfo({ available: false });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [profile?.uid]);
+
+  // Default mode: the free site mode when available, otherwise the user's own key.
+  useEffect(() => {
+    if (modeChosen || siteInfo === null || hasKey === null) return;
+    setMode(siteInfo.available ? "site" : hasKey ? "byok" : "site");
+  }, [modeChosen, siteInfo, hasKey]);
 
   const myGroups = useMemo(() => {
     if (!groups) return [];
@@ -123,9 +157,11 @@ export default function NouvelleFichePage() {
     return rows;
   }, [lessons, selected, lessonFiles]);
 
+  const siteAvailable = !!siteInfo?.available;
+  const modeReady = mode === "site" ? siteAvailable : !!hasKey;
   const generateEnabled =
     !!profile &&
-    hasKey &&
+    modeReady &&
     (selected.size > 0 || selectedFiles.size > 0) &&
     (template !== "custom" || customPrompt.trim().length > 5);
 
@@ -133,9 +169,12 @@ export default function NouvelleFichePage() {
     if (!profile || generating) return;
     const user = auth.currentUser;
     if (!user) return;
+    const usedMode = mode;
+    const label = usedMode === "site" ? `${siteInfo?.label ?? "GLM-4.7 Flash"} (gratuit)` : credModel || "Ma clé API";
     setError(null);
     setOutput("");
     setSourcesNote(null);
+    setGeneratedWith({ mode: usedMode, label });
     setGenerating(true);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -144,7 +183,7 @@ export default function NouvelleFichePage() {
       const res = await fetch("/api/ai/generate", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ refs: [...selected], files: [...selectedFiles], template, instructions, customPrompt }),
+        body: JSON.stringify({ refs: [...selected], files: [...selectedFiles], template, instructions, customPrompt, mode: usedMode }),
         signal: controller.signal,
       });
       if (!res.ok) {
@@ -193,7 +232,7 @@ export default function NouvelleFichePage() {
         sourceRefs: [...selected],
         sourceFiles: selectedFiles.size > 0 ? [...selectedFiles] : undefined,
         template,
-        model: "IA",
+        model: generatedWith?.label ?? "IA",
         contentMd: output,
       });
       toast("Fiche enregistrée", "ok");
@@ -227,16 +266,6 @@ export default function NouvelleFichePage() {
           </Link>
         }
       />
-
-      {hasKey === false && (
-        <Alert tone="warn" className="mb-5">
-          <span className="font-medium">Clé API manquante.</span> Configurez votre fournisseur IA dans{" "}
-          <Link href="/profil" className="font-semibold underline">
-            Profil → Intelligence artificielle
-          </Link>
-          .
-        </Alert>
-      )}
 
       {/* 1. Sources */}
       <Card className="mb-4 p-4">
@@ -392,6 +421,87 @@ export default function NouvelleFichePage() {
         <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-ink">
           <Badge tone="blue">3</Badge> Génération
         </h2>
+
+        {/* Mode: website-provided free key vs. the user's own (BYOK) key */}
+        <div className="mb-4">
+          <p className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted">Moteur de génération</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label
+              className={`rounded-xl border p-3 transition-colors ${
+                mode === "site" ? "border-accent bg-accentsoft" : "border-line hover:bg-slate-50"
+              } ${!siteAvailable ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="ai-mode"
+                  checked={mode === "site"}
+                  disabled={!siteAvailable}
+                  onChange={() => {
+                    setMode("site");
+                    setModeChosen(true);
+                    setError(null);
+                  }}
+                  className="h-4 w-4 accent-blue-600"
+                />
+                <span className="text-sm font-semibold text-ink">Gratuit — {siteInfo?.label ?? "GLM-4.7 Flash"}</span>
+                {siteAvailable && <Badge tone="green">Offert</Badge>}
+              </div>
+              <p className="mt-1 pl-6 text-[12px] text-muted">
+                {siteAvailable
+                  ? `${siteInfo?.hourlyLimit} générations / heure et ${siteInfo?.dailyLimit} / jour par compte · quota partagé par la classe.`
+                  : siteInfo === null
+                    ? "Vérification en cours…"
+                    : "Indisponible pour le moment."}
+              </p>
+            </label>
+            <label
+              className={`cursor-pointer rounded-xl border p-3 transition-colors ${
+                mode === "byok" ? "border-accent bg-accentsoft" : "border-line hover:bg-slate-50"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="ai-mode"
+                  checked={mode === "byok"}
+                  onChange={() => {
+                    setMode("byok");
+                    setModeChosen(true);
+                    setError(null);
+                  }}
+                  className="h-4 w-4 accent-blue-600"
+                />
+                <span className="text-sm font-semibold text-ink">Ma clé API</span>
+                {hasKey && <Badge tone="green">Configurée</Badge>}
+              </div>
+              <p className="mt-1 pl-6 text-[12px] text-muted">
+                {hasKey
+                  ? `${credModel || "Fournisseur configuré"} · 10 générations / heure`
+                  : "Aucune clé configurée — ajoutez-en une dans Profil → IA."}
+              </p>
+            </label>
+          </div>
+          {mode === "byok" && hasKey === false && (
+            <Alert tone="warn" className="mt-3">
+              <span className="font-medium">Clé API manquante.</span> Configurez votre fournisseur IA dans{" "}
+              <Link href="/profil" className="font-semibold underline">
+                Profil → Intelligence artificielle
+              </Link>
+              {siteAvailable ? " ou choisissez la génération gratuite." : "."}
+            </Alert>
+          )}
+          {!siteAvailable && siteInfo !== null && hasKey === false && mode === "site" && (
+            <Alert tone="warn" className="mt-3">
+              <span className="font-medium">Génération gratuite indisponible.</span> Configurez une clé API dans{" "}
+              <Link href="/profil" className="font-semibold underline">
+                Profil → Intelligence artificielle
+              </Link>{" "}
+              pour générer des fiches.
+            </Alert>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <Input
             value={title}
@@ -411,11 +521,29 @@ export default function NouvelleFichePage() {
           )}
         </div>
         <p className="mt-1.5 text-[11px] text-muted">
-          {selected.size} leçon(s) et {selectedFiles.size} fichier(s) joint(s) sélectionné(s) · 10 générations / heure
+          {selected.size} leçon(s) et {selectedFiles.size} fichier(s) joint(s) sélectionné(s) ·{" "}
+          {mode === "site" && siteAvailable
+            ? `Gratuit : ${siteInfo?.hourlyLimit} générations / heure et ${siteInfo?.dailyLimit} / jour (quota partagé)`
+            : "10 générations / heure"}
         </p>
         {error && (
           <Alert tone="error" className="mt-3">
-            {error}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{error}</span>
+              {mode === "site" && hasKey && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setMode("byok");
+                    setModeChosen(true);
+                    setError(null);
+                  }}
+                >
+                  <Icon name="key" size={14} /> Utiliser ma clé API
+                </Button>
+              )}
+            </div>
           </Alert>
         )}
         {sourcesNote && (sourcesNote.included.length > 0 || sourcesNote.skipped.length > 0) && (

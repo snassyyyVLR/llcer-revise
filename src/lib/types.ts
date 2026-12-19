@@ -136,6 +136,16 @@ export interface ApiCredentialMeta {
   updatedAt: number;
 }
 
+/** Website-provided free generation mode, as exposed by GET /api/ai/config (never includes the key). */
+export interface SiteAiInfo {
+  available: boolean;
+  model?: string;
+  label?: string;
+  hourlyLimit?: number;
+  dailyLimit?: number;
+  sharedDailyLimit?: number;
+}
+
 export type AnnouncementLevel = "info" | "moyen" | "critique";
 
 export interface Announcement {

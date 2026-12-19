@@ -2,7 +2,8 @@
 
 Plateforme privée de révision et de discussion pour une classe LLCER (Langues, Littératures et Civilisations Étrangères).
 Interface intégralement en français. Les étudiants créent eux-mêmes les catégories et les groupes, partagent des leçons
-en markdown, discutent en temps quasi réel et génèrent des fiches de révision avec leur propre clé IA (BYOK).
+en markdown, discutent en temps quasi réel et génèrent des fiches de révision avec la clé gratuite fournie par le site
+(GLM-4.7 Flash, limitée) ou avec leur propre clé IA (BYOK).
 
 **Stack** : Next.js 14 (App Router) · TypeScript · Tailwind CSS · Firebase (Auth e-mail/password + Firestore) · routes API Next pour le proxy IA chiffré.
 
@@ -19,6 +20,10 @@ cp .env.example .env.local   # puis renseignez la config Firebase web + APP_ENCR
 - Les variables `NEXT_PUBLIC_FIREBASE_*` : configuration web Firebase (Projet → Paramètres → Vos applications).
 - `APP_ENCRYPTION_KEY` : chaîne aléatoire de 32+ caractères. Elle sert à chiffrer les clés IA des étudiants
   (AES-256-GCM, clé dérivée par utilisateur). Si vous la changez, les clés déjà enregistrées deviennent illisibles.
+- `GLM_API_KEY` : clé API Z.ai utilisée **côté serveur uniquement** pour la génération gratuite (GLM-4.7 Flash).
+  Laisser vide pour désactiver le mode gratuit. `GLM_MODEL` (défaut `glm-4.7-flash`) et `GLM_BASE_URL`
+  (défaut `https://api.z.ai/api/paas/v4`) sont facultatifs. Les limites du mode gratuit se règlent via
+  `SITE_AI_USER_HOURLY` (5), `SITE_AI_USER_DAILY` (10), `SITE_AI_GLOBAL_DAILY` (100) et `SITE_AI_GLOBAL_PER_MINUTE` (10).
 
 ### 2. Déployer les règles et index Firestore (obligatoire, une fois)
 
@@ -90,10 +95,13 @@ Comptes de démonstration (à changer après la première connexion) :
   téléchargement avec progression, suppression par l'auteur / propriétaire / admin, compteur visible sur les fiches.
 - **Discussions** : chat par groupe/sous-catégorie + chat global, temps réel (listeners Firestore), édition/suppression
   avec marqueurs, modération par le propriétaire du groupe et l'admin, badges de messages non lus.
-- **Fiches IA (BYOK)** : fournisseurs **OpenAI**, **Anthropic**, **TokenHarbor** (compatible OpenAI), **personnalisé**
-  (Ollama, vLLM, LM Studio). Clé chiffrée côté serveur (AES-256-GCM, HKDF par utilisateur), proxy serveur (aucune clé
-  côté navigateur après saisie), génération en streaming markdown, 4 modèles de fiche, enregistrement/copie/téléchargement,
-  régénération, limite 10 générations/heure. **Sources** : leçons sélectionnées **+ leurs pièces jointes** — le texte des
+- **Fiches IA (gratuit + BYOK)** : deux moteurs au choix dans « Nouvelle fiche ».
+  **Gratuit** : clé Z.ai du site côté serveur, modèle **GLM-4.7 Flash**, limites par compte (5/heure et 10/jour par
+  défaut) et quota partagé par la classe (10/minute et 100/jour par défaut), réglables par variables d'environnement.
+  **BYOK** : fournisseurs **OpenAI**, **Anthropic**, **Z.ai (GLM)**, **TokenHarbor** (compatible OpenAI),
+  **personnalisé** (Ollama, vLLM, LM Studio). Clé chiffrée côté serveur (AES-256-GCM, HKDF par utilisateur), proxy
+  serveur (aucune clé côté navigateur après saisie), génération en streaming markdown, 4 modèles de fiche,
+  enregistrement/copie/téléchargement, régénération, limite 10 générations/heure. **Sources** : leçons sélectionnées **+ leurs pièces jointes** — le texte des
   PDF (couche texte), DOCX, ODT, PPTX et TXT est extrait côté serveur au moment de la génération (les .doc/.ppt/.odp
   binaires et les PDF sans couche texte sont signalés comme non extractibles) ; les fichiers utilisés ou ignorés sont
   affichés avant le contenu généré.
@@ -116,6 +124,8 @@ npm run build && npm start        # Node (Vercel, Railway, VPS, Docker…)
 ```
 
 - Variables d'environnement requises : les 6 `NEXT_PUBLIC_FIREBASE_*` + `APP_ENCRYPTION_KEY`.
+  Pour activer la génération gratuite en production, ajoutez aussi `GLM_API_KEY` (et éventuellement les `SITE_AI_*`)
+  dans les variables d'environnement de l'hébergeur (Vercel) — jamais dans le dépôt.
 - Les routes `/api/ai/*` doivent tourner côté serveur Node (runtime Node.js, déjà configuré) — pas d'edge runtime.
 - La mesure d'audience est **first-party** (événements Firestore) : aucun traceur tiers, `getAnalytics` n'est pas initialisé.
 - Rétention RGPD : événements bruts 12 mois ; suppression de compte = effacement du profil, des adhésions, des fiches

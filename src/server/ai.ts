@@ -5,6 +5,12 @@ export interface AiCredential {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** Z.ai reasoning toggle. Omitted for every other provider (the field is only sent when set). */
+  thinking?: "enabled" | "disabled";
+  /** Optional output cap (OpenAI-compatible providers only). */
+  maxTokens?: number;
+  /** Extra attempts on transient upstream errors (429/502/503/504), only before the stream starts. */
+  retries?: number;
 }
 
 export interface SourceLesson {
@@ -130,22 +136,47 @@ export async function streamGeneration(
         model: cred.model,
         stream: true,
         temperature: 0.4,
+        ...(cred.maxTokens ? { max_tokens: cred.maxTokens } : {}),
+        ...(cred.thinking ? { thinking: { type: cred.thinking } } : {}),
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },
         ],
       };
 
-  const upstream = await fetch(url, {
-    method: "POST",
-    headers: authHeaders(cred),
-    body: JSON.stringify(body),
-    signal,
-  });
-
-  if (!upstream.ok || !upstream.body) {
+  const maxAttempts = 1 + Math.max(0, Math.min(cred.retries ?? 0, 3));
+  let upstream: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      upstream = await fetch(url, {
+        method: "POST",
+        headers: authHeaders(cred),
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      if (attempt < maxAttempts) {
+        await sleep(600 * attempt);
+        continue;
+      }
+      throw new Error("Impossible de joindre le fournisseur (réseau indisponible).");
+    }
+    if (upstream.ok && upstream.body) break;
     const text = await upstream.text().catch(() => "");
-    throw new Error(frError(upstream.status, text));
+    const status = upstream.status;
+    const retryable = status === 429 || status === 502 || status === 503 || status === 504;
+    // Z.ai returns 429 code 1113 when the account has no balance/resources — retrying cannot help.
+    const fatalQuota = /"code"\s*:\s*"?1113"?/.test(text);
+    if (!retryable || fatalQuota || attempt === maxAttempts) {
+      throw new Error(frError(status, text));
+    }
+    const retryAfter = Number.parseInt(upstream.headers.get("retry-after") ?? "", 10);
+    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : 700 * attempt;
+    await sleep(waitMs);
+  }
+  if (!upstream || !upstream.ok || !upstream.body) {
+    throw new Error("Erreur du fournisseur.");
   }
 
   const reader = upstream.body.getReader();
@@ -212,4 +243,55 @@ export function missingCredentialError(): string {
 
 export function invalidBaseUrlError(): string {
   return "URL de base du fournisseur invalide. Vérifiez vos réglages IA.";
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ---------- Website-provided free generation (server-side key, never exposed to clients) ----------
+
+export const SITE_AI_MODEL_DEFAULT = "glm-4.7-flash";
+export const SITE_AI_BASE_URL_DEFAULT = "https://api.z.ai/api/paas/v4";
+
+export interface SiteAiLimits {
+  userHourly: number;
+  userDaily: number;
+  globalDaily: number;
+  globalPerMinute: number;
+}
+
+function envPositiveInt(name: string, fallback: number): number {
+  const raw = (process.env[name] ?? "").trim();
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/** Limits of the free mode, tunable through environment variables without a redeploy of the code. */
+export function siteAiLimits(): SiteAiLimits {
+  return {
+    userHourly: envPositiveInt("SITE_AI_USER_HOURLY", 5),
+    userDaily: envPositiveInt("SITE_AI_USER_DAILY", 10),
+    globalDaily: envPositiveInt("SITE_AI_GLOBAL_DAILY", 100),
+    globalPerMinute: envPositiveInt("SITE_AI_GLOBAL_PER_MINUTE", 10),
+  };
+}
+
+/** Server-side credential for the free mode. Null when GLM_API_KEY is not configured. */
+export function siteAiConfig(): AiCredential | null {
+  const apiKey = (process.env.GLM_API_KEY ?? "").trim();
+  if (!apiKey) return null;
+  const baseUrl = ((process.env.GLM_BASE_URL ?? "").trim() || SITE_AI_BASE_URL_DEFAULT).replace(/\/+$/, "");
+  const model = (process.env.GLM_MODEL ?? "").trim() || SITE_AI_MODEL_DEFAULT;
+  return {
+    provider: "zai",
+    baseUrl,
+    model,
+    apiKey,
+    // GLM-4.7-Flash reasons before answering by default; for revision sheets that only adds latency and tokens.
+    thinking: "disabled",
+    maxTokens: 4096,
+    retries: 2,
+  };
 }

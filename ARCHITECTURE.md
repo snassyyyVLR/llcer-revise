@@ -83,14 +83,23 @@ Principe : **authentifié ≠ autorisé**. Points clés :
   est réservé à l'admin ; le rôle ne peut que passer à `admin` (par un admin ou par le fondateur via le bootstrap,
   cf. §1) et **jamais** revenir à `member` : une fois attribué, le statut admin est invariant côté règles.
 - **Rate limiting** : les règles Firestore ne peuvent pas limiter le débit. Couverture MVP :
-  - `/api/ai/generate` : 10/h/utilisateur, `/api/ai/test` : 5/15 min, `/api/ai/credentials` : 10/15 min (limiteur en
-    mémoire côté serveur) ;
+  - `/api/ai/generate` : 10/h/utilisateur en BYOK ; en mode gratuit (clé du site) : 5/h et 10/jour par utilisateur,
+    10/minute et 100/jour pour tout le site (variables `SITE_AI_USER_*` / `SITE_AI_GLOBAL_*`), plus 30 requêtes/minute
+    par utilisateur toutes modes ; `/api/ai/test` : 5/15 min, `/api/ai/credentials` : 10/15 min, `/api/ai/config` :
+    60/min (limiteur en mémoire côté serveur, donc par instance — le quota Z.ai du compte reste le garde-fou ultime) ;
   - Firebase Auth applique sa propre protection anti-enumeration/anti-bruteforce ;
   - création de catégories/groupes : garde-fou côté client (dialogue avec confirmation) — limitation serveur en phase 2
     (documentée comme limite connue).
 
-## 4. Clés IA (BYOK) — flux chiffré
+## 4. Clés IA (gratuit site + BYOK) — flux
 
+0. **Mode gratuit (clé du site)** : `GLM_API_KEY` (Z.ai) est lue uniquement côté serveur par `siteAiConfig()` et
+   n'est jamais renvoyée au client (`GET /api/ai/config` n'expose que disponibilité, modèle et limites). Le corps de
+   `POST /api/ai/generate` porte `mode: "site"` ; le serveur consomme alors les quotas (par utilisateur + globaux)
+   juste avant l'appel fournisseur et les restitue si rien n'a été émis. Le modèle `glm-4.7-flash` est appelé avec
+   `thinking: { type: "disabled" }`, `max_tokens: 4096` et 2 tentatives sur erreur transitoire (429/502/503/504).
+   Sans `GLM_API_KEY`, le mode gratuit est indisponible (503) et le BYOK reste seul disponible. Le mode par défaut du
+   client est « site » s'il est disponible, sinon « byok ».
 1. **Saisie** : Profil → IA. Le navigateur envoie la clé une seule fois (HTTPS) à `PUT /api/ai/credentials`.
 2. **Vérification** : la route valide le jeton ID via Identity Platform (`accounts:lookup`) et refuse les comptes
    non `active`.
