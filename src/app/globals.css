@@ -21,3 +21,30 @@ select:focus,
 button:focus {
   outline: none;
 }
+
+/* ---------- Ko-fi support widget ----------
+   The script injects fixed-position wrappers (bottom-left by default), which would cover the
+   sidebar/account footer. Move the desktop wrapper into the empty lower part of the sidebar,
+   above the account footer, below modals/toasts. Mobile never shows the floating widget. */
+.kofi-slot .floatingchat-container-wrap {
+  position: fixed !important;
+  left: 18px !important;
+  right: auto !important;
+  bottom: 118px !important;
+  width: 180px !important;
+  max-width: 180px !important;
+  height: 54px !important;
+  z-index: 35 !important; /* above sidebar (z-30), below modals (z-50) and toasts (z-60) */
+  display: block !important;
+}
+.kofi-slot .floatingchat-container {
+  width: 180px !important;
+}
+.kofi-slot .floatingchat-container-wrap-mobi {
+  display: none !important;
+}
+@media (max-width: 767.98px) {
+  .kofi-slot .floatingchat-container-wrap {
+    display: none !important;
+  }
+}

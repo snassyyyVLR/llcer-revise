@@ -8,6 +8,7 @@ import { subscribeMessages } from "@/lib/store";
 import { READ_KEY_GLOBAL } from "@/lib/constants";
 import { Avatar, Button, Card, Icon, Spinner } from "@/components/ui";
 import AnnouncementBanner from "@/components/announcement-banner";
+import KofiWidget, { KOFI_SLOT_ID } from "@/components/kofi-widget";
 import { cn } from "@/lib/utils";
 import type { ChatMessage } from "@/lib/types";
 
@@ -203,6 +204,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <main className="px-4 py-5 md:pl-64 md:pr-6">
         <AnnouncementBanner />
         {children}
+        {/* Mobile: plain Ko-fi link in the page footer (the floating widget is desktop-only) */}
+        <div className="mt-8 flex justify-center md:hidden">
+          <a
+            href="https://ko-fi.com/snassyyy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3.5 py-2 text-[12px] font-medium text-slate-600 shadow-sm transition-colors hover:border-accent hover:text-accent"
+          >
+            <Icon name="heart" size={14} className="text-rose-500" /> Soutenir LLCER Revise
+          </a>
+        </div>
       </main>
 
       {/* Mobile bottom nav */}
@@ -223,6 +235,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         ))}
       </nav>
       <div className="h-16 md:hidden" />
+
+      {/* Desktop-only Ko-fi widget, positioned in the sidebar area by globals.css */}
+      <div id={KOFI_SLOT_ID} className="kofi-slot" />
+      <KofiWidget />
     </div>
   );
 }

@@ -44,6 +44,7 @@ const ICON_PATHS: Record<string, string> = {
   link: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1.5 1.5M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1.5-1.5",
   megaphone: "M3 10.5v3l11 4.5V6L3 10.5zM14 7c2.8.9 4.5 2.6 4.5 5s-1.7 4.1-4.5 5M6 14.7V19a2 2 0 0 0 2 2h1.5",
   alert: "M12 3 2.5 20h19L12 3zM12 9.5V14M12 16.8h.01",
+  heart: "M12 20s-7-4.4-7-9.5A3.9 3.9 0 0 1 12 7a3.9 3.9 0 0 1 7 3.5C19 15.6 12 20 12 20z",
 };
 
 export function Icon({ name, className, size = 20 }: { name: string; className?: string; size?: number }) {
